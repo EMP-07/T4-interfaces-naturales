@@ -48,6 +48,9 @@ class _PantallaNotasState extends State<PantallaNotas> {
   Nota? _notaBorrada;
   int? _posicionBorrada;
 
+  bool _agitarActivo = true; // 👉 NUEVO (4.1)
+  bool _sinSensor = false; // 👉 NUEVO (4.3)
+
   @override
   void initState() {
     super.initState();
@@ -66,7 +69,7 @@ class _PantallaNotasState extends State<PantallaNotas> {
     });
   }
 
-  /// 3.2: borra, guarda la nota y su posición, y ofrece «Deshacer».
+  /// Borra, guarda la nota y su posición, y ofrece «Deshacer».
   void _borrarNota(int posicion) {
     final nota = _notas[posicion];
     setState(() {
@@ -94,7 +97,7 @@ class _PantallaNotasState extends State<PantallaNotas> {
     });
   }
 
-  /// 3.3 y 3.4: al agitar se recupera la nota; si no hay, no hace nada.
+  /// Al agitar se recupera la nota; si no hay, no hace nada.
   void _alAgitar() {
     if (_notaBorrada == null) return;
     _deshacer();
@@ -109,13 +112,52 @@ class _PantallaNotasState extends State<PantallaNotas> {
 
   // ------------------------------ Sensor ------------------------------
 
-  /// 3.3: escucha el acelerómetro sin gravedad.
+  /// Escucha el acelerómetro sin gravedad.
   void _escucharSensor() {
-    _suscripcion = userAccelerometerEventStream(
-      samplingPeriod: SensorInterval.gameInterval,
-    ).listen((e) {
-      if (_detector.procesar(e.x, e.y, e.z, DateTime.now())) _alAgitar();
+    try {
+      _suscripcion = userAccelerometerEventStream(
+        samplingPeriod: SensorInterval.gameInterval,
+      ).listen(
+        (e) {
+          if (_detector.procesar(e.x, e.y, e.z, DateTime.now())) _alAgitar();
+        },
+        onError: (Object _) => _sensorNoDisponible(), 
+        cancelOnError: true,
+      );
+    } catch (_) {
+      _sensorNoDisponible(); 
+    }
+  }
+
+  void _pararSensor() {
+    _suscripcion?.cancel();
+    _suscripcion = null;
+  }
+
+  void _sensorNoDisponible() {
+    _pararSensor();
+    if (!mounted) return;
+    setState(() {
+      _agitarActivo = false;
+      _sinSensor = true;
     });
+    _mostrarAviso(const SnackBar(content: Text('Este dispositivo no tiene acelerómetro')));
+  }
+
+  void _cambiarAgitar(bool activo) {
+    setState(() => _agitarActivo = activo);
+    if (activo) {
+      _escucharSensor();
+    } else {
+      _pararSensor();
+    }
+  }
+
+  @override
+  void dispose() {
+    _pararSensor();
+    _campo.dispose();
+    super.dispose();
   }
 
   // ------------------------------ Interfaz ------------------------------
@@ -127,9 +169,38 @@ class _PantallaNotasState extends State<PantallaNotas> {
         title: const Text('Notas'),
         backgroundColor: Paleta.c700,
         foregroundColor: Colors.white,
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 16),
+            child: Tooltip(
+              message: _agitarActivo
+                  ? 'Agitar para deshacer: activado. Agita el móvil para '
+                      'recuperar la última nota borrada'
+                  : 'Agitar para deshacer: desactivado',
+              child: Icon(
+                _agitarActivo ? Icons.vibration : Icons.mobile_off,
+                color: _agitarActivo ? Colors.white : Paleta.c300,
+              ),
+            ),
+          ),
+        ],
       ),
       body: Column(
         children: [
+          Container(
+            color: Colors.white,
+            child: SwitchListTile(
+              title: const Text('Agitar para deshacer'),
+              subtitle: Text(
+                _sinSensor
+                    ? 'Este dispositivo no tiene acelerómetro'
+                    : 'Agita el móvil para recuperar la última nota borrada',
+              ),
+              secondary: const Icon(Icons.vibration, color: Paleta.c600),
+              value: _agitarActivo,
+              onChanged: _sinSensor ? null : _cambiarAgitar,
+            ),
+          ),
           // Campo para añadir notas
           Padding(
             padding: const EdgeInsets.all(12),
@@ -188,7 +259,6 @@ class _PantallaNotasState extends State<PantallaNotas> {
       itemCount: _notas.length,
       itemBuilder: (context, i) {
         final nota = _notas[i];
-        // 3.1: borrar deslizando (Dismissible) o con el botón.
         return Dismissible(
           key: ValueKey(nota.id),
           background: _fondoBorrar(Alignment.centerLeft),
